@@ -765,6 +765,17 @@ impl Connection {
         }
     }
     pub fn open(&mut self, headers: &[Header], end_stream: bool) -> Result<u32> {
+        self.open_sensitive(headers, &[] as &[&str], end_stream)
+    }
+    /// [`open`](Self::open), with the fields named in `sensitive` sent as never
+    /// indexed: what a program lists in Node's `http2.sensitiveHeaders`. See
+    /// [`Encoder::encode_sensitive`](hpack::Encoder::encode_sensitive).
+    pub fn open_sensitive(
+        &mut self,
+        headers: &[Header],
+        sensitive: &[impl AsRef<str>],
+        end_stream: bool,
+    ) -> Result<u32> {
         if self.role != Role::Client || self.draining || self.failed {
             return Err(protocol("cannot open stream"));
         }
@@ -779,7 +790,7 @@ impl Connection {
             .filter(|n| *n <= 0x7fffffff)
             .ok_or(protocol("stream IDs exhausted"))?;
         self.add_stream(id)?;
-        self.send_headers(id, headers, end_stream)?;
+        self.send_headers_sensitive(id, headers, sensitive, end_stream)?;
         Ok(id)
     }
     /// Promise a response to the request `headers` on `stream`, a request
@@ -843,6 +854,17 @@ impl Connection {
         Ok(id)
     }
     pub fn send_headers(&mut self, id: u32, headers: &[Header], end_stream: bool) -> Result<()> {
+        self.send_headers_sensitive(id, headers, &[] as &[&str], end_stream)
+    }
+    /// [`send_headers`](Self::send_headers), with the fields named in `sensitive`
+    /// sent as never indexed, as in [`open_sensitive`](Self::open_sensitive).
+    pub fn send_headers_sensitive(
+        &mut self,
+        id: u32,
+        headers: &[Header],
+        sensitive: &[impl AsRef<str>],
+        end_stream: bool,
+    ) -> Result<()> {
         if self.failed {
             return Err(protocol("failed connection"));
         }
@@ -878,7 +900,8 @@ impl Connection {
             return Err(protocol("outgoing content-length mismatch"));
         }
         self.scratch.clear();
-        self.encoder.encode(headers, &mut self.scratch);
+        self.encoder
+            .encode_sensitive(headers, sensitive, &mut self.scratch);
         let count = self.scratch.len().max(1).div_ceil(self.peer_frame);
         for n in 0..count {
             let start = n * self.peer_frame;

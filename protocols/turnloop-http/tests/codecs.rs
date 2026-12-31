@@ -2054,3 +2054,69 @@ fn h2_never_indexed_fields_are_named_by_position() {
     decoder.decode(&hex("be"), &mut out).unwrap();
     assert!(decoder.never_indexed().is_empty());
 }
+
+/// What the host names goes out as never indexed, in the head and the trailers of
+/// both roles, and leaves no entry in the table of either side.
+#[test]
+fn h2_named_fields_are_sent_never_indexed() {
+    fn receive(to: &mut http2::Connection, mut wire: Vec<u8>) -> Vec<Vec<String>> {
+        let mut marked = Vec::new();
+        while !wire.is_empty() {
+            let step = to.receive(&wire).unwrap();
+            assert!(step.consumed > 0);
+            if let Some(http2::Event::Headers { headers, .. }) = step.event {
+                let names = to.never_indexed().iter().map(|&i| headers[i].name.clone());
+                marked.push(names.collect());
+            }
+            wire.drain(..step.consumed);
+        }
+        marked
+    }
+    let fields = [
+        Header::new("x-a", "1"),
+        Header::new("x-b", "secret"),
+        Header::new("cookie", "c=1"),
+        Header::new("set-cookie", "d=1"),
+    ];
+    let trailers = [Header::new("x-t", "1"), Header::new("x-u", "2")];
+    let request = [post_headers("/x"), fields.to_vec()].concat();
+    let response = [vec![Header::new(":status", "200")], fields.to_vec()].concat();
+    let (mut client, mut server) = handshake(100);
+    // The second round meets the tables that the first one filled.
+    for _ in 0..2 {
+        let id = client
+            .open_sensitive(&request, &["x-b", "x-none"], false)
+            .unwrap();
+        client
+            .send_headers_sensitive(id, &trailers, &["x-u"], true)
+            .unwrap();
+        let wire = ship(&mut client);
+        assert_eq!(
+            receive(&mut server, wire),
+            [vec!["x-b", "cookie"], vec!["x-u"]]
+        );
+        server
+            .send_headers_sensitive(id, &response, &["x-b"], false)
+            .unwrap();
+        server
+            .send_headers_sensitive(id, &trailers, &["x-u"], true)
+            .unwrap();
+        let wire = ship(&mut server);
+        assert_eq!(
+            receive(&mut client, wire),
+            [vec!["x-b", "cookie"], vec!["x-u"]]
+        );
+    }
+    // Unnamed, the same fields are indexed as before, and `set-cookie` is a
+    // literal without indexing.
+    let mut encoder = hpack::Encoder::new(4096);
+    let mut wire = Vec::new();
+    encoder.encode_sensitive(&fields[1..2], &["x-b"], &mut wire);
+    assert_eq!(wire[0], 0x10);
+    wire.clear();
+    encoder.encode(&fields[1..2], &mut wire);
+    assert_eq!(wire[0], 0x40, "the named field left no table entry");
+    wire.clear();
+    encoder.encode(&fields[3..], &mut wire);
+    assert_eq!(wire[..2], [0x0f, 55 - 15]);
+}
