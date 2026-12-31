@@ -174,3 +174,54 @@ fn gui_event_tracks_timer_reset_and_partial_output() {
         assert!(matches!(out[0].result, OpResult::Closed));
     }
 }
+
+/// Winsock refuses `SO_ACCEPTCONN` on a datagram socket, so adopting one must
+/// not depend on the answer. Bytes prove the adopted socket works both ways.
+#[test]
+fn an_adopted_udp_socket_sends_and_receives() {
+    use std::{net::UdpSocket, time::Duration};
+    let peer = UdpSocket::bind("127.0.0.1:0").expect("bind peer");
+    peer.set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("peer timeout");
+    let peer_addr = peer.local_addr().expect("peer address");
+    let socket = UdpSocket::bind("127.0.0.1:0").expect("bind socket");
+    let address = socket.local_addr().expect("address");
+
+    let mut l = Loop::new(Config::default()).expect("loop");
+    let adopted = Detached::from_socket(socket.into()).expect("adopt");
+    let h = l.attach(adopted, Token(1)).expect("attach");
+    assert_eq!(l.local_addr(h).expect("adopted address"), address);
+    l.recv(h, ReadBuf::Pooled, Token(2)).expect("recv");
+    l.send_to(h, WriteBuf::Owned(b"ping".to_vec()), peer_addr, Token(3))
+        .expect("send");
+    let mut buf = [0; 16];
+    let mut out = Completions::default();
+    let until = l.now() + Duration::from_secs(5);
+    let (mut sent, mut received) = (false, false);
+    while !(sent && received) {
+        assert!(l.now() < until, "sent={sent} received={received}");
+        l.turn(Timeout::Until(until), &mut out).expect("turn");
+        for c in out.drain() {
+            match c.result {
+                OpResult::Wrote(n) => {
+                    assert_eq!(n, 4);
+                    let (n, from) = peer.recv_from(&mut buf).expect("peer receives");
+                    assert_eq!((&buf[..n], from), (&b"ping"[..], address));
+                    peer.send_to(b"answer", address).expect("peer answers");
+                    sent = true;
+                }
+                OpResult::RecvFrom {
+                    n,
+                    from,
+                    lease: Some(data),
+                } => {
+                    assert_eq!((n, from), (6, peer_addr));
+                    assert_eq!(data.as_slice(), b"answer");
+                    received = true;
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+    turnloop_contract::sockopts::close_all(&mut l, &[h]);
+}

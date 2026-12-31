@@ -279,27 +279,28 @@ impl Detached {
                 &mut len,
             )
         })?;
-        let mut accepting = 0i32;
-        // SAFETY: same valid output layout for SO_ACCEPTCONN.
-        check(unsafe {
-            getsockopt(
-                raw,
-                SOL_SOCKET,
-                SO_ACCEPTCONN,
-                ptr::from_mut(&mut accepting).cast(),
-                &mut len,
-            )
-        })?;
-        let kind = if typ == SOCK_DGRAM {
-            Kind::Udp
-        } else if typ == SOCK_STREAM {
-            if accepting != 0 {
-                Kind::Listener
-            } else {
-                Kind::Tcp
+        let kind = match typ {
+            SOCK_DGRAM => Kind::Udp,
+            SOCK_STREAM => {
+                let mut accepting = 0i32;
+                // SAFETY: same valid output layout for SO_ACCEPTCONN, which Winsock
+                // answers only for a stream socket.
+                check(unsafe {
+                    getsockopt(
+                        raw,
+                        SOL_SOCKET,
+                        SO_ACCEPTCONN,
+                        ptr::from_mut(&mut accepting).cast(),
+                        &mut len,
+                    )
+                })?;
+                if accepting != 0 {
+                    Kind::Listener
+                } else {
+                    Kind::Tcp
+                }
             }
-        } else {
-            return Err(unsupported());
+            _ => return Err(unsupported()),
         };
         Ok(Self::new(Native::Socket(socket), kind, true))
     }
