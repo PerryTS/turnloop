@@ -16,8 +16,6 @@ turnloop-tls = { workspace = true, optional = true, features = ["turnloop"] }
 turnloop-io = { workspace = true, optional = true }
 base64.workspace = true
 lettre.workspace = true
-# Constrain lettre's compatible helper to the workspace's shared base64 version.
-email-encoding.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 rustls.workspace = true
