@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.4](https://github.com/PerryTS/turnloop/compare/turnloop-v0.1.0-beta.3...turnloop-v0.1.0-beta.4) - 2026-12-31
+
+### Fixed
+
+- *(turnloop)* adopt a UDP socket on Windows ([#144](https://github.com/PerryTS/turnloop/pull/144))
+- *(turnloop)* set up a child's stream pair before the child starts ([#142](https://github.com/PerryTS/turnloop/pull/142))
+
 ## [0.1.0-beta.3](https://github.com/PerryTS/turnloop/compare/turnloop-v0.1.0-beta.2...turnloop-v0.1.0-beta.3) - 2026-12-31
 
 ### Other
