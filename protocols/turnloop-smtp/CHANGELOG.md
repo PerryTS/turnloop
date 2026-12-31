@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.3](https://github.com/PerryTS/turnloop/compare/turnloop-smtp-v0.1.0-beta.2...turnloop-smtp-v0.1.0-beta.3) - 2026-12-31
+
+### Fixed
+
+- *(deps)* move to versions without known security problems ([#141](https://github.com/PerryTS/turnloop/pull/141))
+
 ## [0.1.0-alpha.7](https://github.com/PerryTS/turnloop/compare/turnloop-smtp-v0.1.0-alpha.6...turnloop-smtp-v0.1.0-alpha.7) - 2026-09-22
 
 ### Other
