@@ -1997,3 +1997,60 @@ fn streaming_decoder_applies_a_content_encoding_list_innermost_last() {
     decode(" , identity", b"plain", &mut out, 100).unwrap();
     assert_eq!(out, b"plain");
 }
+
+/// The peer's never-indexed mark (RFC 7541 section 6.2.3) reaches the host with
+/// the list, in both roles, wherever CONTINUATION frames split the block.
+#[test]
+fn h2_never_indexed_fields_are_named_by_position() {
+    // `x-a: 1` with incremental indexing, `x-b: 2` never indexed, `x-c: 3` without
+    // indexing, `x-a: 1` from the dynamic table, `x-a: 4` never indexed with its
+    // name from that table.
+    let fields = hex("4003782d6101311003782d6201320003782d630133be1f2f0134");
+    let listed = |pseudo: &[&str]| {
+        let mut names: Vec<_> = pseudo.iter().map(|n| n.to_string()).collect();
+        names.extend(["x-a", "x-b", "x-c", "x-a", "x-a"].map(String::from));
+        names
+    };
+    for role in [http2::Role::Server, http2::Role::Client] {
+        let (pseudo, names) = match role {
+            http2::Role::Server => (hex("828684"), listed(&[":method", ":scheme", ":path"])),
+            http2::Role::Client => (hex("88"), listed(&[":status"])),
+        };
+        let first = names.len() - 5;
+        let block = [pseudo.clone(), fields.clone()].concat();
+        for cut in 0..block.len() {
+            let (mut client, mut server) = handshake(100);
+            let to = match role {
+                http2::Role::Server => &mut server,
+                http2::Role::Client => {
+                    client.open(&post_headers("/x"), true).unwrap();
+                    &mut client
+                }
+            };
+            let mut wire = Vec::new();
+            // END_STREAM comes on HEADERS, END_HEADERS on the last CONTINUATION.
+            http2::encode_frame(1, 1, 1, &block[..cut], &mut wire).unwrap();
+            http2::encode_frame(9, 0, 1, &block[cut..cut + 1], &mut wire).unwrap();
+            http2::encode_frame(9, 4, 1, &block[cut + 1..], &mut wire).unwrap();
+            let mut seen = None;
+            while !wire.is_empty() {
+                let step = to.receive(&wire).unwrap();
+                assert!(step.consumed > 0);
+                if let Some(http2::Event::Headers { headers, .. }) = step.event {
+                    seen = Some(headers);
+                }
+                wire.drain(..step.consumed);
+            }
+            let seen: Vec<_> = seen.unwrap().into_iter().map(|h| h.name).collect();
+            assert_eq!(seen, names);
+            assert_eq!(to.never_indexed(), [first + 1, first + 4], "cut at {cut}");
+        }
+    }
+    // The marks belong to one list: the next one starts without any.
+    let mut decoder = hpack::Decoder::new(4096, 32768);
+    let mut out = Vec::new();
+    decoder.decode(&fields, &mut out).unwrap();
+    assert_eq!(decoder.never_indexed(), [1, 4]);
+    decoder.decode(&hex("be"), &mut out).unwrap();
+    assert!(decoder.never_indexed().is_empty());
+}

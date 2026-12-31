@@ -579,6 +579,13 @@ impl Connection {
         self.push_allowed = push;
         self.limits = limits;
     }
+    /// Positions, ascending, of the fields the peer sent as never indexed (RFC 7541
+    /// section 6.2.3) - Node's `http2.sensitiveHeaders`. They index the `headers` of
+    /// the [`Event::Headers`] or [`Event::PushPromise`] the last
+    /// [`receive`](Self::receive) returned; read them before the next call.
+    pub fn never_indexed(&self) -> &[usize] {
+        self.decoder.never_indexed()
+    }
     /// What this endpoint enforces now, including the effect of SETTINGS it
     /// has sent (see [`settings`](Self::settings)).
     pub fn limits(&self) -> Limits {

@@ -284,6 +284,7 @@ pub struct Decoder {
     table: Table,
     allowed: usize,
     pub max_list_size: usize,
+    never_indexed: Vec<usize>,
     failed: bool,
 }
 impl Decoder {
@@ -292,6 +293,7 @@ impl Decoder {
             table: Table::new(table_size),
             allowed: table_size,
             max_list_size,
+            never_indexed: Vec::new(),
             failed: false,
         }
     }
@@ -299,6 +301,12 @@ impl Decoder {
     /// HEADER_TABLE_SIZE this endpoint has advertised.
     pub fn set_allowed(&mut self, size: usize) {
         self.allowed = size;
+    }
+    /// Positions, ascending, of the fields of the last decoded list that the peer
+    /// sent as never-indexed literals (RFC 7541 section 6.2.3). An intermediary
+    /// has to forward such a field in the same representation.
+    pub fn never_indexed(&self) -> &[usize] {
+        &self.never_indexed
     }
     pub fn decode(&mut self, input: &[u8], out: &mut Vec<Header>) -> Result<()> {
         if self.failed {
@@ -312,6 +320,7 @@ impl Decoder {
     }
     fn decode_inner(&mut self, input: &[u8], out: &mut Vec<Header>) -> Result<()> {
         out.clear();
+        self.never_indexed.clear();
         let mut pos = 0;
         let mut size = 0;
         let mut fields = false;
@@ -356,6 +365,8 @@ impl Decoder {
                 )?;
                 if indexed {
                     self.table.add(&name, &value);
+                } else if b & 16 != 0 {
+                    self.never_indexed.push(out.len());
                 }
                 Header { name, value }
             };
