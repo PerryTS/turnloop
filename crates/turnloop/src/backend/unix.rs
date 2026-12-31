@@ -1,5 +1,6 @@
 //! Shared completion engine for kqueue and epoll. Each direction has an intrusive
-//! FIFO of operations; readiness remains cached until an actual EAGAIN.
+//! FIFO of operations; readiness remains cached until an actual EAGAIN or a TCP read
+//! that leaves room in its buffer.
 #[cfg(turnloop_backend = "epoll")]
 use super::epoll::Epoll as SystemPoller;
 #[cfg(turnloop_backend = "kqueue")]
@@ -155,6 +156,13 @@ struct Resource {
     connect: Option<Addr>,
     connecting: bool,
     ready: [bool; 2],
+    /// Something may follow a short read ([`Ready::more`]). Stays set.
+    more: bool,
+    /// Bytes the poller reported ([`Ready::available`]) that were not read yet.
+    /// A read stops in front of urgent data, and no event announces the rest.
+    available: usize,
+    /// The poller reports when the next write can go through.
+    write_armed: bool,
     heads: [Option<usize>; 2],
     tails: [Option<usize>; 2],
     queued: bool,
@@ -228,6 +236,9 @@ impl Unix {
             connect,
             connecting: false,
             ready: [true; 2],
+            more: false,
+            available: 0,
+            write_armed: false,
             heads: [None; 2],
             tails: [None; 2],
             queued: false,
@@ -327,7 +338,18 @@ impl Unix {
                     continue;
                 }
                 let p = self.ops[i].as_mut().expect("queued op");
-                let result = execute(r, p, &self.pool);
+                let mut result = execute(r, p, &self.pool);
+                let waits = match &result {
+                    Ok(None) => !r.ready[1],
+                    Err(e) => e.kind == ErrorKind::WouldBlock,
+                    Ok(Some(_)) => false,
+                };
+                if d == 1 && waits && !r.write_armed {
+                    match self.poller.arm_write(r.transport.fd.as_raw_fd(), h.key()) {
+                        Ok(()) => r.write_armed = true,
+                        Err(e) => result = Err(e),
+                    }
+                }
                 let event = match result {
                     Ok(Some((result, terminal))) => Some(Event {
                         op: p.request.op,
@@ -337,6 +359,9 @@ impl Unix {
                     Ok(None) => None,
                     Err(e) if e.kind == ErrorKind::WouldBlock => {
                         r.ready[d] = false;
+                        if d == 0 {
+                            r.available = 0;
+                        }
                         None
                     }
                     Err(e) if e.os == Some(libc::EINTR) => None,
@@ -953,6 +978,11 @@ unsafe impl Backend for Unix {
             }
             r.ready[0] |= e.read;
             r.ready[1] |= e.write;
+            r.more |= e.more;
+            if e.read {
+                r.available = e.available;
+            }
+            r.write_armed &= !e.write;
             let h = r.handle;
             self.schedule(h);
         }
@@ -1133,7 +1163,24 @@ fn execute(
                 !*multishot,
             )))
         }
-        Operation::Read { buf, multishot } => receive(fd, buf, *multishot, false, pool),
+        Operation::Read { buf, multishot } => {
+            let result = receive(fd, buf, *multishot, false, pool);
+            // A TCP read that leaves room took all there was, and what comes
+            // later is a new event. Pipes and terminals also stop short at
+            // the end of a message or a line.
+            if let Ok(Some((Outcome::Read { n, lease }, _))) = &result
+                && r.transport.kind == Kind::Tcp
+                && !r.more
+            {
+                let room = match (&*buf, lease) {
+                    (ReadBuf::Provided(b), _) => b.len(),
+                    (ReadBuf::Pooled, lease) => lease.as_ref().map_or(0, BufLease::room),
+                };
+                r.available = r.available.saturating_sub(*n);
+                r.ready[0] = *n >= room || r.available > 0;
+            }
+            result
+        }
         Operation::RecvFrom(buf) => receive(fd, buf, false, true, pool),
         Operation::Write(buf) => {
             let bytes = buf.as_slice();
@@ -1299,6 +1346,73 @@ fn receive(
         Ok(Some((Outcome::Eof, true)))
     } else {
         Ok(Some((Outcome::Read { n, lease }, !multishot)))
+    }
+}
+
+#[cfg(all(test, not(loom)))]
+mod short_read_tests {
+    use super::*;
+    use std::io::Write;
+
+    /// The cached read readiness after each read of `sizes`, with 64-byte buffers.
+    fn ready_after(kind: Kind, sent: usize, reads: &[usize]) -> Vec<bool> {
+        let (mut peer, fd): (Box<dyn Write>, OwnedFd) = if kind == Kind::Tcp {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            let peer = std::net::TcpStream::connect(listener.local_addr().expect("address"))
+                .expect("connect");
+            (Box::new(peer), listener.accept().expect("accept").0.into())
+        } else {
+            let (peer, own) = std::os::unix::net::UnixStream::pair().expect("pair");
+            (Box::new(peer), own.into())
+        };
+        let h = Handle {
+            owner: 1,
+            key: 1 << 32,
+        };
+        let mut backend = Unix::new(&Config::default(), BufferPool::new(2, 64)).expect("backend");
+        let transport = Detached::from_fd(fd).expect("adopt");
+        assert_eq!(transport.kind, kind);
+        backend.attach(h, transport).expect("attach");
+        peer.write_all(&vec![7; sent]).expect("bytes");
+        let mut events = Vec::with_capacity(1);
+        let mut seen = Vec::new();
+        for (i, &size) in reads.iter().enumerate() {
+            backend
+                .submit(Request {
+                    op: OpId {
+                        owner: 1,
+                        key: (i as u64 + 1) << 32,
+                    },
+                    handle: h,
+                    operation: Operation::Read {
+                        buf: ReadBuf::Pooled,
+                        multishot: false,
+                    },
+                })
+                .expect("read");
+            while events.is_empty() {
+                backend
+                    .poll(Some(Duration::from_secs(5)), Budget::UNLIMITED, &mut events)
+                    .expect("poll");
+            }
+            assert!(
+                matches!(events[0].result, Ok(Outcome::Read { n, .. }) if n == size),
+                "{:?}",
+                events[0].result
+            );
+            events.clear();
+            seen.push(backend.get(h).expect("resource").ready[0]);
+        }
+        seen
+    }
+
+    #[test]
+    fn only_a_short_tcp_read_ends_the_readiness() {
+        assert_eq!(ready_after(Kind::Tcp, 10, &[10]), [false]);
+        assert_eq!(ready_after(Kind::Tcp, 64, &[64]), [true]);
+        assert_eq!(ready_after(Kind::Tcp, 100, &[64, 36]), [true, false]);
+        // A stream that carries message boundaries is read until EAGAIN.
+        assert_eq!(ready_after(Kind::Pipe, 10, &[10]), [true]);
     }
 }
 

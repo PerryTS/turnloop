@@ -61,6 +61,25 @@ fn event(ident: usize, filter: i16, flags: u16, fflags: u32, key: u64) -> libc::
         udata: key as usize as *mut libc::c_void,
     }
 }
+impl Kqueue {
+    fn change(&self, change: &libc::kevent) -> Result<()> {
+        // SAFETY: live kqueue and one initialized input record; no output wait.
+        if unsafe {
+            libc::kevent(
+                self.wake.fd.as_raw_fd(),
+                change,
+                1,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+            )
+        } < 0
+        {
+            return Err(last_error());
+        }
+        Ok(())
+    }
+}
 impl Poller for Kqueue {
     type W = KqueueWake;
     fn new(capacity: usize) -> Result<Self> {
@@ -102,47 +121,33 @@ impl Poller for Kqueue {
         self.wake.clone()
     }
     fn register(&mut self, fd: RawFd, key: u64) -> Result<()> {
-        let changes = [
-            event(
-                fd as usize,
-                libc::EVFILT_READ,
-                libc::EV_ADD | libc::EV_CLEAR,
-                0,
-                key,
-            ),
-            event(
-                fd as usize,
-                libc::EVFILT_WRITE,
-                libc::EV_ADD | libc::EV_CLEAR,
-                0,
-                key,
-            ),
-        ];
+        // Only the read side: with EV_CLEAR the write filter reports every
+        // acknowledged write, so it is added when a write has to wait.
+        let change = event(
+            fd as usize,
+            libc::EVFILT_READ,
+            libc::EV_ADD | libc::EV_CLEAR,
+            0,
+            key,
+        );
         // SAFETY: live descriptor, integer-only query of its access mode.
         let mode = unsafe { libc::fcntl(fd, libc::F_GETFL) };
         if mode < 0 {
             return Err(last_error());
         }
-        let (offset, count) = match mode & libc::O_ACCMODE {
-            libc::O_RDONLY => (0, 1),
-            libc::O_WRONLY => (1, 1),
-            _ => (0, 2),
-        };
-        // SAFETY: descriptors and selected initialized input records are valid.
-        if unsafe {
-            libc::kevent(
-                self.fd(),
-                changes[offset..].as_ptr(),
-                count,
-                std::ptr::null_mut(),
-                0,
-                std::ptr::null(),
-            )
-        } < 0
-        {
-            return Err(last_error());
+        if mode & libc::O_ACCMODE == libc::O_WRONLY {
+            return Ok(());
         }
-        Ok(())
+        self.change(&change)
+    }
+    fn arm_write(&mut self, fd: RawFd, key: u64) -> Result<()> {
+        self.change(&event(
+            fd as usize,
+            libc::EVFILT_WRITE,
+            libc::EV_ADD | libc::EV_ONESHOT,
+            0,
+            key,
+        ))
     }
     fn deregister(&mut self, fd: RawFd) -> Result<()> {
         // SAFETY: live descriptor, integer-only access-mode query.
@@ -220,6 +225,12 @@ impl Poller for Kqueue {
                 key: e.udata as usize as u64,
                 read: e.filter == libc::EVFILT_READ,
                 write: e.filter == libc::EVFILT_WRITE,
+                more: e.flags & (libc::EV_EOF | libc::EV_ERROR) != 0,
+                available: if e.filter == libc::EVFILT_READ {
+                    usize::try_from(e.data).unwrap_or(0)
+                } else {
+                    0
+                },
                 vnode: if e.filter == libc::EVFILT_VNODE {
                     e.fflags
                 } else {

@@ -166,6 +166,11 @@ impl BufLease {
     pub fn as_slice(&self) -> &[u8] {
         &self.data.as_ref().expect("live lease")[..self.len]
     }
+    /// How many bytes the whole buffer holds.
+    #[cfg(any(turnloop_backend = "epoll", turnloop_backend = "kqueue"))]
+    pub(crate) fn room(&self) -> usize {
+        self.data.as_ref().map_or(0, Vec::len)
+    }
     /// Borrow the full exclusive pool-buffer storage for a backend read.
     pub fn writable(&mut self) -> &mut [u8] {
         self.data.as_mut().expect("live lease")
