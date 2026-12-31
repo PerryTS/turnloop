@@ -1769,7 +1769,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "futures-io",
  "js-sys",
@@ -1783,7 +1783,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop-bench"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "gungraun",
  "libc",
@@ -1793,7 +1793,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop-contract"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "bson",
  "futures-io",
@@ -1810,7 +1810,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop-http"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "base64 0.22.1",
  "brotli",
@@ -1830,7 +1830,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop-io"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "futures-io",
  "turnloop",
@@ -1839,7 +1839,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop-mongodb"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "base64 0.22.1",
  "bson",
@@ -1860,7 +1860,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop-mysql"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "bytes",
  "flate2",
@@ -1874,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop-postgres"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -1889,7 +1889,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop-redis"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "rustls",
  "turnloop-io",
@@ -1898,7 +1898,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop-smtp"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "base64 0.22.1",
  "lettre",
@@ -1909,7 +1909,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop-tls"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "rcgen",
  "ring",
@@ -1921,7 +1921,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop-wasi-random"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "getrandom 0.3.4",
  "getrandom 0.4.3",
@@ -1929,7 +1929,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop-websocket"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -1943,7 +1943,7 @@ dependencies = [
 
 [[package]]
 name = "turnloop-zstd-decoder"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "criterion",
  "fastrand",
