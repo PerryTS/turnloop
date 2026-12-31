@@ -8,6 +8,11 @@ pub(crate) struct Ready {
     pub key: u64,
     pub read: bool,
     pub write: bool,
+    /// The peer hung up, the socket failed, or (epoll) urgent data arrived:
+    /// bytes or the end may follow a read that did not fill its buffer.
+    pub more: bool,
+    /// The bytes there are to read, where the poller says (kqueue); else zero.
+    pub available: usize,
     /// kqueue EVFILT_VNODE flags for a filesystem watch; zero otherwise.
     #[cfg_attr(turnloop_backend = "epoll", allow(dead_code))]
     pub vnode: u32,
@@ -17,6 +22,11 @@ pub(crate) trait Poller: Sized {
     fn new(capacity: usize) -> Result<Self>;
     fn waker(&self) -> Arc<Self::W>;
     fn register(&mut self, fd: RawFd, key: u64) -> Result<()>;
+    /// Report once when `fd` can be written to: after a write that did not go
+    /// through. Nothing to do where [`register`](Self::register) covers it.
+    fn arm_write(&mut self, _fd: RawFd, _key: u64) -> Result<()> {
+        Ok(())
+    }
     fn deregister(&mut self, fd: RawFd) -> Result<()>;
     fn process(&mut self, pid: u32, key: u64) -> Result<Option<std::os::fd::OwnedFd>>;
     fn remove_process(&mut self, pid: u32, fd: Option<RawFd>);

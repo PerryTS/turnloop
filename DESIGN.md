@@ -141,7 +141,7 @@ The host submits operations tagged with a `Token` (an opaque `u64`). `turn()` fi
 Operations say what to do ("read into this buffer", "write these bytes", "accept"), not "tell me when ready".
 
 - **Windows:** native overlapped I/O through IOCP (`AcceptEx`, `ConnectEx`, `WSARecv`/`WSASend`, overlapped named pipes).
-- **Unix:** readiness-driven *inside* `turn` (edge-triggered interest, non-blocking syscalls, readiness cached until `EAGAIN`), surfaced as completions.
+- **Unix:** readiness-driven *inside* `turn` (edge-triggered interest, non-blocking syscalls, readiness cached until `EAGAIN` or a TCP read that leaves room in its buffer), surfaced as completions.
 - **Why:** a readiness-shaped core forces Windows to emulate readiness through AFD polling, which covers sockets only. Named pipes, console and files then need separate designs. That is how "Windows later" turns into a second architecture. libuv reached the same conclusion.
 
 ### D3. Buffer ownership that works with a moving GC
@@ -403,7 +403,8 @@ pub enum ChildFdSource { Null, Pipe, Duplex, Handle(Handle) }       // Duplex is
 
 ### 7.2 macOS and BSD
 
-- **Poller:** `kqueue` with `EV_CLEAR`; wake via `EVFILT_USER`.
+- **Poller:** `kqueue` with `EV_CLEAR` for reads; the write filter is added (`EV_ONESHOT`) only once a write returned `EAGAIN`, because with `EV_CLEAR` it reports every acknowledged write. Wake via `EVFILT_USER`.
+- **Short TCP reads** end the cached readiness without a second read. A hang-up or an error reported by the poller keeps the socket readable until `EAGAIN` or the end instead, since bytes or the end can follow a short read then. A read also stops in front of urgent data: kqueue says how many bytes there are, and the socket stays readable until that many were read; epoll reports `EPOLLPRI`.
 - **Child exit:** `EVFILT_PROC NOTE_EXIT`.
 - **Signals:** `EVFILT_SIGNAL` (with the handler set to ignore, so the default action doesn't fire).
 - **Timeouts:** in the `kevent` `timespec`. `EVFILT_TIMER` isn't needed, since the heap owns deadlines.

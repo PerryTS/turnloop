@@ -165,7 +165,7 @@ impl Poller for Epoll {
             self.fd(),
             fd,
             key,
-            libc::EPOLLIN | libc::EPOLLOUT | libc::EPOLLRDHUP | libc::EPOLLET,
+            libc::EPOLLIN | libc::EPOLLPRI | libc::EPOLLOUT | libc::EPOLLRDHUP | libc::EPOLLET,
         )
     }
     fn deregister(&mut self, fd: RawFd) -> Result<()> {
@@ -265,6 +265,10 @@ impl Poller for Epoll {
                         & (libc::EPOLLIN | libc::EPOLLHUP | libc::EPOLLRDHUP | libc::EPOLLERR)
                         != 0,
                     write: flags & (libc::EPOLLOUT | libc::EPOLLHUP | libc::EPOLLERR) != 0,
+                    more: flags
+                        & (libc::EPOLLPRI | libc::EPOLLHUP | libc::EPOLLRDHUP | libc::EPOLLERR)
+                        != 0,
+                    available: 0,
                     vnode: 0,
                 });
             }
