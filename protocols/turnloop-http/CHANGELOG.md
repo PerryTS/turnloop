@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-beta.4](https://github.com/PerryTS/turnloop/compare/turnloop-http-v0.1.0-beta.3...turnloop-http-v0.1.0-beta.4) - 2026-12-31
+
+### Added
+
+- *(turnloop-http)* send the header fields a host names as never indexed ([#146](https://github.com/PerryTS/turnloop/pull/146))
+- *(turnloop-http)* name the header fields a peer sent as never indexed ([#145](https://github.com/PerryTS/turnloop/pull/145))
+
 ## [0.1.0-beta.1](https://github.com/PerryTS/turnloop/compare/turnloop-http-v0.1.0-alpha.10...turnloop-http-v0.1.0-beta.1) - 2026-11-08
 
 ### Added
