@@ -396,7 +396,20 @@ impl Encoder {
         self.table.resize(size);
         self.pending = Some((self.pending.map_or(size, |(min, _)| min.min(size)), size));
     }
+    /// Credentials and cookies go out as never indexed whether the host names them
+    /// or not; [`encode_sensitive`](Self::encode_sensitive) adds names.
     pub fn encode(&mut self, headers: &[Header], out: &mut Vec<u8>) {
+        self.encode_sensitive(headers, &[] as &[&str], out);
+    }
+    /// [`encode`](Self::encode), with every field named in `sensitive` sent as a
+    /// never-indexed literal (RFC 7541 section 6.2.3). The names are lowercase; one
+    /// that no field has is ignored.
+    pub fn encode_sensitive(
+        &mut self,
+        headers: &[Header],
+        sensitive: &[impl AsRef<str>],
+        out: &mut Vec<u8>,
+    ) {
         if let Some((min, last)) = self.pending.take() {
             encode_integer(min, 5, 0x20, out);
             if last != min {
@@ -404,26 +417,31 @@ impl Encoder {
             }
         }
         for h in headers {
-            let sensitive = matches!(
+            // First byte of a literal and the bits of its name index.
+            let (prefix, bits) = if matches!(
                 h.name.as_str(),
-                "authorization" | "proxy-authorization" | "cookie" | "set-cookie"
-            );
-            if !sensitive && let Some(index) = self.table.find(&h.name, Some(&h.value)) {
+                "authorization" | "proxy-authorization" | "cookie"
+            ) || sensitive.iter().any(|name| name.as_ref() == h.name)
+            {
+                (0x10, 4)
+            } else if h.name == "set-cookie" {
+                // Not worth a table entry, and nghttp2 does not mark it either.
+                (0, 4)
+            } else {
+                (0x40, 6)
+            };
+            let indexed = prefix == 0x40;
+            if indexed && let Some(index) = self.table.find(&h.name, Some(&h.value)) {
                 encode_integer(index, 7, 128, out);
                 continue;
             }
             let index = self.table.find(&h.name, None).unwrap_or(0);
-            encode_integer(
-                index,
-                if sensitive { 4 } else { 6 },
-                if sensitive { 16 } else { 64 },
-                out,
-            );
+            encode_integer(index, bits, prefix, out);
             if index == 0 {
                 emit_string(h.name.as_bytes(), out);
             }
             emit_string(&h.value, out);
-            if !sensitive {
+            if indexed {
                 self.table.add(&h.name, &h.value);
             }
         }
