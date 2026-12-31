@@ -596,9 +596,8 @@ unsafe impl Backend for Unix {
             for (handle, end) in extra.iter().zip(parent_ends.drain(..)) {
                 if let (Some(handle), Some((fd, stream))) = (handle, end) {
                     let transport = if stream {
-                        // A socket pair's own end, exactly as an accepted local
-                        // connection is adopted: configured, not re-classified.
-                        socket::configure(fd.as_raw_fd())?;
+                        // A socket pair's own end, which `stream_pair` configured
+                        // before the child could close the other one.
                         Detached::new(fd, Kind::Pipe)
                     } else {
                         super::ipc::classify(fd)?

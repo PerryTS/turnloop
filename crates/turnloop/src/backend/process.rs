@@ -23,8 +23,13 @@ pub(super) fn null() -> Result<OwnedFd> {
 /// libuv creates every child pipe this way, so a child's extra descriptor
 /// behaves the same here as it does under Node, including descriptor passing
 /// over an IPC channel.
+///
+/// The parent end is configured here, while the child end is certainly open:
+/// Darwin refuses `SO_NOSIGPIPE` with `EINVAL` once the peer is closed, and a
+/// child that exits at once can close it before `spawn` returns.
 pub(super) fn stream_pair() -> Result<(OwnedFd, OwnedFd)> {
     let (parent, child) = UnixStream::pair().map_err(Error::from)?;
+    super::socket::configure(parent.as_raw_fd())?;
     Ok((OwnedFd::from(parent), OwnedFd::from(child)))
 }
 
@@ -119,4 +124,44 @@ pub(super) fn checked_floor(numbers: impl Iterator<Item = u32>) -> Result<RawFd>
     floor
         .checked_add(1)
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A child that has already exited closed its end before `spawn` returned,
+    /// and Darwin no longer accepts `SO_NOSIGPIPE` on ours then.
+    #[test]
+    fn the_parent_end_of_a_stream_pair_needs_no_setup_after_the_child_is_gone() {
+        let (parent, child) = stream_pair().expect("stream pair");
+        drop(child);
+        let fd = parent.as_raw_fd();
+        // SAFETY: live owned descriptor and integer-only fcntl queries.
+        let (status, flags) = unsafe {
+            (
+                libc::fcntl(fd, libc::F_GETFL),
+                libc::fcntl(fd, libc::F_GETFD),
+            )
+        };
+        assert_ne!(status & libc::O_NONBLOCK, 0, "non-blocking");
+        assert_ne!(flags & libc::FD_CLOEXEC, 0, "close-on-exec");
+        #[cfg(target_vendor = "apple")]
+        {
+            let mut on: libc::c_int = 0;
+            let mut size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+            // SAFETY: live socket and writable, correctly sized option storage.
+            let got = unsafe {
+                libc::getsockopt(
+                    fd,
+                    libc::SOL_SOCKET,
+                    libc::SO_NOSIGPIPE,
+                    (&raw mut on).cast(),
+                    &raw mut size,
+                )
+            };
+            assert_eq!(got, 0, "query the option");
+            assert_ne!(on, 0, "no SIGPIPE for a write to a child that is gone");
+        }
+    }
 }
